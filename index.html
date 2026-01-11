@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Orbital Pathfinder - Final Suite v2</title>
+    <style>
+        body { font-family: monospace; background: #0b0b0b; color: #0f0; padding: 20px; max-width: 900px; margin: 0 auto; }
+        
+        /* Interactive Elements */
+        button { 
+            padding: 10px 10px; 
+            background: #222; 
+            color: #888; 
+            border: 1px solid #444; 
+            margin: 3px; 
+            cursor: pointer; 
+            font-family: monospace; 
+            font-size: 12px; 
+            transition: all 0.1s; 
+            border-radius: 2px;
+        }
+        button:hover { background: #1a1a1a; color: #fff; border-color: #666; }
+        button:active { transform: translateY(1px); }
+        
+        /* Active State (Green Highlight) */
+        button.active { 
+            background: #0f0; 
+            color: #000; 
+            border-color: #0f0; 
+            font-weight: bold; 
+            box-shadow: 0 0 8px rgba(0, 255, 0, 0.4); 
+        }
+
+        /* Layout */
+        .section { border: 1px solid #222; padding: 15px; margin-bottom: 15px; background: #111; }
+        .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
+        .label { color: #555; font-size: 10px; margin-bottom: 6px; display: block; text-transform: uppercase; letter-spacing: 1px; font-weight: bold; }
+        
+        /* Custom Controls */
+        .value-ctrl { display: flex; align-items: center; justify-content: space-between; background: #000; padding: 4px; border: 1px solid #333; margin-top: 5px; }
+        .value-display { font-size: 14px; font-weight: bold; color: #fff; width: 60px; text-align: center; }
+        .sub-txt { font-size: 10px; color: #444; margin-top: 4px; }
+        
+        #log { height: 200px; overflow-y: scroll; border: 1px dashed #333; padding: 10px; background: #000; white-space: pre-wrap; font-size: 11px; color: #666; font-family: 'Consolas', monospace; }
+        .status { color: #fff; margin-bottom: 10px; font-weight: bold; font-size: 16px; border-bottom: 1px solid #222; padding-bottom: 10px; }
+    </style>
+</head>
+<body>
+    <h2>Orbital Pathfinder // Config Suite</h2>
+    
+    <div class="section">
+        <div class="status" id="deviceInfo">Status: Disconnected</div>
+        <button onclick="connect()" style="width: 100%; padding: 15px; background: #1a1a2e; border-color: #335;">Step 1: Connect Receiver</button>
+    </div>
+
+    <div class="section">
+        <span class="label">DPI Stage</span>
+        <div class="grid">
+            <button id="dpi800" onclick="setDpi(1)">800 DPI</button>
+            <button id="dpi1600" onclick="setDpi(2)">1600 DPI</button>
+            <button id="dpi3200" onclick="setDpi(3)">3200 DPI</button>
+            <button id="dpi4800" onclick="setDpi(4)">4800 DPI</button>
+        </div>
+    </div>
+
+    <div class="section">
+        <div class="grid">
+            <div style="grid-column: span 2;">
+                <span class="label">Polling Rate</span>
+                <div style="display:grid; grid-template-columns: repeat(4, 1fr); gap:4px;">
+                    <button id="hz1000" onclick="setPoll(1000)">1000Hz</button>
+                    <button id="hz2000" onclick="setPoll(2000)">2000Hz</button>
+                    <button id="hz4000" onclick="setPoll(4000)">4000Hz</button>
+                    <button id="hz8000" onclick="setPoll(8000)">8000Hz</button>
+                </div>
+            </div>
+
+            <div>
+                <span class="label">Lift Off Distance</span>
+                <div style="display:flex; flex-direction:column; gap:4px;">
+                    <button id="lodLow" onclick="updateState('lod', 0)">Low (1mm)</button>
+                    <button id="lodMed" onclick="updateState('lod', 1)">Medium</button>
+                    <button id="lodHigh" onclick="updateState('lod', 2)">High (2mm)</button>
+                </div>
+            </div>
+
+            <div>
+                <span class="label">Sensor Features</span>
+                <div style="display:flex; flex-direction:column; gap:4px;">
+                    <button id="btnMs" onclick="updateState('ms', !state.ms)">MotionSync</button>
+                    <button id="btnOc" onclick="updateState('oc', !state.oc)">Overclock</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="section">
+        <div class="grid">
+            <div>
+                <span class="label">Switch Debounce</span>
+                <div class="value-ctrl">
+                    <button onclick="updateDebounce(-1)" style="width:30px">-</button>
+                    <div class="value-display"><span id="debounceDisplay">1</span><span style="font-size:10px;color:#666">ms</span></div>
+                    <button onclick="updateDebounce(1)" style="width:30px">+</button>
+                </div>
+                <div class="sub-txt">Lower = Faster Clicks</div>
+            </div>
+
+            <div>
+                <span class="label">Angle Rotation</span>
+                <div class="value-ctrl">
+                    <button onclick="updateAngle(-1)" style="width:30px">-</button>
+                    <div class="value-display"><span id="angleDisplay">0</span><span style="font-size:10px;color:#666">°</span></div>
+                    <button onclick="updateAngle(1)" style="width:30px">+</button>
+                </div>
+                <div class="sub-txt">Sensor Angle Adjustment</div>
+            </div>
+        </div>
+    </div>
+
+    <div id="log">Waiting for connection...</div>
+
+    <script>
+        let validDevice = null;
+        
+        // --- STATE ENGINE ---
+        const state = {
+            lod: 1,       // 0=Low, 1=Med, 2=High
+            ms: false,    // MotionSync
+            oc: false,    // Overclock
+            angle: 0,     // Angle Offset (-30 to +30)
+            hz: 1000,     // Current Hz
+            debounce: 1,  // Current Debounce
+            dpi: 1        // Current DPI Stage
+        };
+
+        // --- PACKET DEFINITIONS ---
+
+        // DPI Base: 44 00 b5 02 ...
+        const DPI_BASE = [
+            0x44,0x00,0xb5,0x02,0x42,0x06,0x1f,0x00, 
+            0x40,0x06,0x40,0x06,0x20,0x03,0x20,0x03,
+            0x40,0x06,0x40,0x06,0x80,0x0c,0x80,0x0c, 
+            0xc0,0x12,0xc0,0x12,0x00,0x00,0x00,0x00,
+            0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00, 
+            0x00,0x00,0x00,0x00,0xfc,0x00,0x00,0x00,
+            0x00,0x00,0x3c,0x00,0x3c,0x00,0x00,0x00, 
+            0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00
+        ];
+
+        // Performance Header: 44 00 84 0a ...
+        const PERF_HEADER = [0x44, 0x00, 0x84, 0x0a];
+
+        // Debounce Base: 44 00 86 0e 3c 00 3c 00 [VAL] ...
+        const DEBOUNCE_BASE = [0x44,0x00,0x86,0x0e,0x3c,0x00,0x3c,0x00,0x00];
+
+        // --- LOGIC ---
+
+        function log(msg, type='') {
+            const el = document.getElementById('log');
+            const color = type==='error'?'#f55':type==='success'?'#0f0':'#888';
+            const time = new Date().toLocaleTimeString().split(' ')[0];
+            el.innerHTML += `<div style="color:${color}">[${time}] ${msg}</div>`;
+            el.scrollTop = el.scrollHeight;
+        }
+
+        function updateUI() {
+            // DPI
+            [1,2,3,4].forEach(i => document.getElementById(`dpi${i*800/i==1?800:i==2?1600:i==3?3200:4800}`).className = (state.dpi === i ? 'active' : ''));
+            document.getElementById('dpi800').className = state.dpi === 1 ? 'active' : '';
+            document.getElementById('dpi1600').className = state.dpi === 2 ? 'active' : '';
+            document.getElementById('dpi3200').className = state.dpi === 3 ? 'active' : '';
+            document.getElementById('dpi4800').className = state.dpi === 4 ? 'active' : '';
+
+            // Polling Rate
+            [1000,2000,4000,8000].forEach(hz => document.getElementById(`hz${hz}`).className = (state.hz === hz ? 'active' : ''));
+
+            // LOD
+            document.getElementById('lodLow').className = state.lod === 0 ? 'active' : '';
+            document.getElementById('lodMed').className = state.lod === 1 ? 'active' : '';
+            document.getElementById('lodHigh').className = state.lod === 2 ? 'active' : '';
+
+            // Features
+            document.getElementById('btnMs').className = state.ms ? 'active' : '';
+            document.getElementById('btnMs').innerText = `MotionSync: ${state.ms ? 'ON' : 'OFF'}`;
+            
+            document.getElementById('btnOc').className = state.oc ? 'active' : '';
+            document.getElementById('btnOc').innerText = `Overclock: ${state.oc ? 'ON' : 'OFF'}`;
+
+            // Values
+            document.getElementById('debounceDisplay').innerText = state.debounce;
+            document.getElementById('angleDisplay').innerText = state.angle > 0 ? `+${state.angle}` : state.angle;
+        }
+
+        async function connect() {
+            try {
+                const devices = await navigator.hid.requestDevice({ filters: [{ vendorId: 0x1915 }] });
+                if (!devices.length) return;
+                validDevice = devices.find(d => d.collections.some(c => c.usagePage >= 0xFF00)) || devices[0];
+                if (!validDevice.opened) await validDevice.open();
+                
+                document.getElementById('deviceInfo').innerText = `Connected: ${validDevice.productName}`;
+                document.getElementById('deviceInfo').style.color = '#0f0';
+                log('Device connected.', 'success');
+                updateUI();
+            } catch (e) { log(e.message, 'error'); }
+        }
+
+        async function send(data) {
+            if (!validDevice) return log('Connect device first.', 'error');
+            try {
+                const hex = Array.from(data.slice(0, 9)).map(b => b.toString(16).padStart(2,'0')).join(' ');
+                await validDevice.sendReport(0, data);
+                log(`Sent: ${hex}...`, 'success');
+            } catch (e) { log('Write failed.', 'error'); }
+        }
+
+        // --- COMMANDS ---
+
+        async function setDpi(stage) {
+            state.dpi = stage;
+            updateUI();
+            const checksums = { 1: 0xb0, 2: 0xaf, 3: 0xae, 4: 0xad };
+            const p = new Uint8Array(DPI_BASE);
+            p[7] = stage;
+            p[63] = checksums[stage];
+            await send(p);
+        }
+
+        async function updateState(key, value) {
+            state[key] = value;
+            updateUI();
+            
+            // --- PERFORMANCE PACKET CALCULATION ---
+            // Byte 4: MotionSync (0x02 = Off, 0x22 = On)
+            let b4 = state.ms ? 0x22 : 0x02;
+            
+            // Byte 5: LOD (0, 1, 2)
+            let b5 = state.lod;
+            
+            // Byte 6: Overclock & Angle
+            // Logic: Base is 0xfc if OC is ON, 0xf7 if OC is OFF.
+            // We apply angle offset regardless of OC state.
+            // INVERSION FIX: UI "+" subtracts from byte, UI "-" adds to byte.
+            // So if state.angle is positive (e.g. +1), we subtract 1 from base.
+            let base = state.oc ? 0xfc : 0xf7;
+            
+            // Apply inverted angle logic here
+            let b6 = (base - state.angle) & 0xff; 
+
+            // Checksum Algo: 0x1CF - (Sum of bytes 4,5,6)
+            let sum = b4 + b5 + b6;
+            let checksum = (0x1cf - sum) & 0xff;
+
+            const p = new Uint8Array(64);
+            p.set(PERF_HEADER);
+            p[4] = b4; p[5] = b5; p[6] = b6;
+            p[63] = checksum;
+            
+            await send(p);
+        }
+
+        async function updateAngle(change) {
+            // Decoupled: Can change angle regardless of Overclock state
+            let newVal = state.angle + change;
+            if (newVal > 30) newVal = 30;
+            if (newVal < -30) newVal = -30;
+            
+            state.angle = newVal;
+            
+            // Trigger update to recalculate Byte 6 with new angle
+            updateState('angle', newVal); 
+        }
+
+        async function setPoll(hz) {
+            state.hz = hz;
+            updateUI();
+
+            const p1 = new Uint8Array(64);
+            p1.set([0x44,0x00,0x84,0x04]); // Base
+            if (hz === 1000) { p1[4]=0x03; p1[63]=0xd2; }
+            if (hz === 2000) { p1[4]=0x04; p1[63]=0xd1; }
+            if (hz === 4000) { p1[4]=0x05; p1[63]=0xd0; }
+            if (hz === 8000) { p1[4]=0x06; p1[63]=0xcf; }
+
+            const p2 = new Uint8Array(64); 
+            p2.set([0x44,0x00,0x84,0x0a,0x42,0x00,0xfc,0x00]);
+            p2[63] = 0x91;
+
+            log(`Setting ${hz}Hz...`);
+            await send(p1);
+            setTimeout(() => send(p2), 50);
+        }
+
+        async function updateDebounce(change) {
+            let newVal = state.debounce + change;
+            if (newVal < 0) newVal = 0;
+            if (newVal > 30) newVal = 30;
+            
+            state.debounce = newVal;
+            updateUI();
+
+            const p = new Uint8Array(64);
+            p.set(DEBOUNCE_BASE);
+            p[8] = newVal;
+            // Checksum: Base 0x51 - Value
+            p[63] = (0x51 - newVal) & 0xff;
+            
+            await send(p);
+        }
+    </script>
+</body>
+</html>
